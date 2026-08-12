@@ -28,10 +28,10 @@ class ScanCommand(
         help = "Path to project directory"
     ).default(".")
 
-    private val baseRef: String by option(
+    private val baseRef: String? by option(
         "--base-ref",
-        help = "Git ref used as the permission baseline"
-    ).default("HEAD")
+        help = "Git revision used as the regression baseline"
+    )
 
     private val markdownReportPath: String? by option(
         "--markdown-report",
@@ -49,15 +49,27 @@ class ScanCommand(
     )
 
     override fun run() {
-        val result = scanOrchestrator.execute(
-            ScanRequest(
-                projectPath = Path.of(path).toAbsolutePath().normalize(),
-                baseRef = baseRef,
-                markdownReportPath = markdownReportPath,
-                jsonReportPath = jsonReportPath,
-                failOnSeverity = parseFailOnSeverity(failOnSeverityName)
+        val failOnSeverity = parseFailOnSeverity(failOnSeverityName)
+        val result = try {
+            scanOrchestrator.execute(
+                ScanRequest(
+                    projectPath = Path.of(path).toAbsolutePath().normalize(),
+                    baseRef = baseRef,
+                    markdownReportPath = markdownReportPath,
+                    jsonReportPath = jsonReportPath,
+                    failOnSeverity = failOnSeverity
+                )
             )
-        )
+        } catch (baselineFailure: BaselineAuditException) {
+            echo("Regression baseline unavailable: ${baselineFailure.message}")
+            throw ProgramResult(2)
+        } catch (executionFailure: Exception) {
+            echo(
+                "Releasely scan failed: " +
+                    (executionFailure.message ?: executionFailure::class.simpleName.orEmpty())
+            )
+            throw ProgramResult(2)
+        }
 
         echo(result.standardOutput)
         if (result.shouldFail) {

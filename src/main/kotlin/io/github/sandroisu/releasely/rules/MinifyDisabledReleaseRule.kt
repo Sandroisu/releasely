@@ -2,7 +2,9 @@ package io.github.sandroisu.releasely.rules
 
 import io.github.sandroisu.releasely.AndroidPluginType
 import io.github.sandroisu.releasely.ReleaseFinding
+import io.github.sandroisu.releasely.ReleaseFindingIdentityMetadata
 import io.github.sandroisu.releasely.ReleaseFindingSeverity
+import io.github.sandroisu.releasely.normalizedRelativeTo
 
 class MinifyDisabledReleaseRule : ReleaseRule {
 
@@ -13,6 +15,7 @@ class MinifyDisabledReleaseRule : ReleaseRule {
                     config.releaseMinifyEnabled == false
             }
             .map { config ->
+                val relativeGradlePath = config.gradleFile.normalizedRelativeTo(context.projectPath)
                 ReleaseFinding(
                     ruleId = "gradle.release.minify_disabled",
                     severity = ReleaseFindingSeverity.MEDIUM,
@@ -24,7 +27,11 @@ class MinifyDisabledReleaseRule : ReleaseRule {
                         "releaseMinifyEnabled=false"
                     ),
                     recommendation = "Verify that the application release build is intentionally published without R8/minification. If this is not intended, enable minification for the release build type.",
-                    locationPath = config.gradleFile.toString()
+                    locationPath = config.gradleFile.toString(),
+                    identityMetadata = ReleaseFindingIdentityMetadata(
+                        projectRelativeLocation = relativeGradlePath,
+                        semanticSubject = "gradle-config:$relativeGradlePath"
+                    )
                 )
             }
 }

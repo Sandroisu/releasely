@@ -9,9 +9,9 @@ class ExportedComponentRule : ReleaseRule {
     override fun evaluate(context: ReleaseRuleContext): List<ReleaseFinding> =
         context.manifestComponents
             .filter { component -> component.exported == true }
-            .map(::findingFor)
+            .map { component -> findingFor(component, context) }
 
-    private fun findingFor(component: ManifestComponent): ReleaseFinding =
+    private fun findingFor(component: ManifestComponent, context: ReleaseRuleContext): ReleaseFinding =
         ReleaseFinding(
             ruleId = "manifest.component.exported.${component.type.ruleIdSuffix()}",
             severity = component.type.severity(),
@@ -25,7 +25,14 @@ class ExportedComponentRule : ReleaseRule {
                 add("Manifest file: ${component.manifestFile}")
             },
             recommendation = "Verify that this component must be exported, has the expected intent filters, is protected when needed, and is covered by release QA.",
-            locationPath = component.manifestFile.toString()
+            locationPath = component.manifestFile.toString(),
+            identityMetadata = component.identityMetadata(context)
+        )
+
+    private fun ManifestComponent.identityMetadata(context: ReleaseRuleContext): ReleaseFindingIdentityMetadata =
+        ReleaseFindingIdentityMetadata(
+            projectRelativeLocation = manifestFile.normalizedRelativeTo(context.projectPath),
+            semanticSubject = "manifest-component:${type.name}:${name.orEmpty()}"
         )
 
     private fun ManifestComponentType.ruleIdSuffix(): String =

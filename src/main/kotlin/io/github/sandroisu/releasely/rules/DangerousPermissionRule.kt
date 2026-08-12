@@ -1,6 +1,7 @@
 package io.github.sandroisu.releasely.rules
 
 import io.github.sandroisu.releasely.ReleaseFinding
+import io.github.sandroisu.releasely.ReleaseFindingIdentityMetadata
 import io.github.sandroisu.releasely.ReleaseFindingSeverity
 
 class DangerousPermissionRule : ReleaseRule {
@@ -38,7 +39,11 @@ class DangerousPermissionRule : ReleaseRule {
             description = "Android manifest declares $permission. This permission can affect runtime permission flow, QA scope, and store privacy review.",
             evidence = listOf(permission),
             recommendation = "Verify that this permission is required, covered by runtime permission UX, tested in release QA, and reflected in privacy declarations if applicable.",
-            locationPath = null
+            locationPath = null,
+            identityMetadata = ReleaseFindingIdentityMetadata(
+                projectRelativeLocation = ".",
+                semanticSubject = "permission:$permission"
+            )
         )
     }
 }

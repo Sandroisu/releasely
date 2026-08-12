@@ -14,5 +14,6 @@ data class ReleaseFinding(
     val description: String,
     val evidence: List<String>,
     val recommendation: String,
-    val locationPath: String? = null
+    val locationPath: String? = null,
+    val identityMetadata: ReleaseFindingIdentityMetadata? = null
 )

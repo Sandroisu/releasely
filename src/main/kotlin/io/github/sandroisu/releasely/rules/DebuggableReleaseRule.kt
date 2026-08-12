@@ -11,6 +11,7 @@ class DebuggableReleaseRule : ReleaseRule {
                     config.releaseDebuggable == true
             }
             .map { config ->
+                val relativeGradlePath = config.gradleFile.normalizedRelativeTo(context.projectPath)
                 ReleaseFinding(
                     ruleId = "gradle.release.debuggable_enabled",
                     severity = ReleaseFindingSeverity.HIGH,
@@ -22,7 +23,11 @@ class DebuggableReleaseRule : ReleaseRule {
                         "releaseDebuggable=true"
                     ),
                     recommendation = "Set isDebuggable = false in the Kotlin DSL, or debuggable false in the Groovy DSL, inside the release build type before producing the release APK/AAB.",
-                    locationPath = config.gradleFile.toString()
+                    locationPath = config.gradleFile.toString(),
+                    identityMetadata = ReleaseFindingIdentityMetadata(
+                        projectRelativeLocation = relativeGradlePath,
+                        semanticSubject = "gradle-config:$relativeGradlePath"
+                    )
                 )
             }
 }

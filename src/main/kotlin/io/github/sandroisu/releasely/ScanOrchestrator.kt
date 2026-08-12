@@ -1,12 +1,12 @@
 package io.github.sandroisu.releasely
 
-import io.github.sandroisu.releasely.rules.ReleaseRuleEvaluator
 import io.github.sandroisu.releasely.scanners.manifrest.*
+import java.nio.file.Files
 import java.nio.file.Path
 
 data class ScanRequest(
     val projectPath: Path,
-    val baseRef: String,
+    val baseRef: String?,
     val markdownReportPath: String?,
     val jsonReportPath: String?,
     val failOnSeverity: ReleaseFindingSeverity?
@@ -19,48 +19,58 @@ data class GeneratedScanReport(
 
 data class ScanExecutionResult(
     val findings: List<ReleaseFinding>,
-    val permissionBaseline: PermissionBaselineResult,
     val standardOutput: String,
     val markdownReport: GeneratedScanReport?,
     val jsonReport: GeneratedScanReport?,
     val shouldFail: Boolean
 )
 
-class ScanOrchestrator {
+class ScanOrchestrator(
+    private val snapshotScanner: ProjectSnapshotScanner = ProjectSnapshotScanner(),
+    private val baselineWorktree: GitBaselineWorktree = GitBaselineWorktree(),
+    private val findingDiffer: FindingDiffer = FindingDiffer()
+) {
 
     fun execute(request: ScanRequest): ScanExecutionResult {
+        invalidateRequestedReports(request)
+
         val output = mutableListOf<String>()
-        val project = ProjectDetector().detect(request.projectPath)
-        renderProjectSummary(project, output)
+        val currentSnapshot = snapshotScanner.scan(request.projectPath)
+        renderProjectSummary(currentSnapshot.project, output)
 
-        val gradleScan = GradleAndroidConfigScanner().scan(project.gradleFiles)
-        renderGradleSummary(project, gradleScan, output)
+        renderGradleSummary(currentSnapshot.project, currentSnapshot.gradleScan, output)
 
-        val permissionScan = ManifestPermissionScanner().scan(project.manifestFiles)
-        val componentScan = ManifestComponentScanner().scan(project.manifestFiles)
-        renderComponentSummary(project, componentScan, output)
-        renderPermissionSummary(permissionScan, output)
+        renderComponentSummary(currentSnapshot.project, currentSnapshot.componentScan, output)
+        renderPermissionSummary(currentSnapshot.permissionScan, output)
 
-        val permissionBaseline = GitPermissionBaselineResolver().resolve(
-            projectRoot = project.path,
-            currentManifestFiles = project.manifestFiles,
-            baseRef = request.baseRef
-        )
-        val baselinePermissions = renderPermissionBaseline(
-            baseRef = request.baseRef,
-            permissionScan = permissionScan,
-            permissionBaseline = permissionBaseline,
-            output = output
-        )
+        val baselineSnapshot = request.baseRef?.let { baseRef ->
+            baselineWorktree.withProjectAtRevision(
+                currentProjectRoot = currentSnapshot.project.path,
+                revision = baseRef
+            ) { baselineProjectRoot ->
+                snapshotScanner.scan(baselineProjectRoot).also { snapshot ->
+                    validateBaselineSnapshot(snapshot, baseRef)
+                }
+            }
+        }
+        if (baselineSnapshot != null) {
+            renderRegressionBaseline(
+                baseRef = requireNotNull(request.baseRef),
+                currentSnapshot = currentSnapshot,
+                baselineSnapshot = baselineSnapshot,
+                output = output
+            )
+        }
 
-        val findings = ReleaseRuleEvaluator().evaluate(
-            projectPath = project.path,
-            currentPermissions = permissionScan.permissions,
-            baselinePermissions = baselinePermissions,
-            manifestComponents = componentScan.components,
-            gradleAndroidConfigs = gradleScan.configs
-        )
-        renderFindings(findings, output)
+        val findings = if (baselineSnapshot == null) {
+            currentSnapshot.findings
+        } else {
+            findingDiffer.subtract(
+                currentFindings = currentSnapshot.findings,
+                baselineFindings = baselineSnapshot.findings
+            )
+        }
+        renderFindings(findings, request.baseRef, output)
 
         val reportFileWriter = ReportFileWriter()
         val markdownReport = request.markdownReportPath?.let { reportPath ->
@@ -82,7 +92,7 @@ class ScanOrchestrator {
             report
         }
 
-        renderFailedPermissionFiles(project, permissionScan, output)
+        renderFailedPermissionFiles(currentSnapshot.project, currentSnapshot.permissionScan, output)
 
         val shouldFail = ReleaseFindingFailureDecider().shouldFail(findings, request.failOnSeverity)
         if (shouldFail) {
@@ -91,12 +101,19 @@ class ScanOrchestrator {
 
         return ScanExecutionResult(
             findings = findings,
-            permissionBaseline = permissionBaseline,
             standardOutput = output.joinToString("\n"),
             markdownReport = markdownReport,
             jsonReport = jsonReport,
             shouldFail = shouldFail
         )
+    }
+
+    private fun invalidateRequestedReports(request: ScanRequest) {
+        listOfNotNull(request.markdownReportPath, request.jsonReportPath)
+            .map(Path::of)
+            .distinct()
+            .filterNot(Files::isDirectory)
+            .forEach(Files::deleteIfExists)
     }
 
     private fun renderProjectSummary(
@@ -184,37 +201,40 @@ class ScanOrchestrator {
         }
     }
 
-    private fun renderPermissionBaseline(
+    private fun renderRegressionBaseline(
         baseRef: String,
-        permissionScan: ManifestPermissionScanResult,
-        permissionBaseline: PermissionBaselineResult,
+        currentSnapshot: ProjectScanSnapshot,
+        baselineSnapshot: ProjectScanSnapshot,
         output: MutableList<String>
-    ): List<String>? =
-        if (permissionBaseline.failureReason == null) {
-            output += "Permission baseline: $baseRef"
-            val newPermissions = permissionScan.permissions.filterNot(permissionBaseline.permissions.toSet()::contains)
-            output += "New permissions since baseline: ${newPermissions.size}"
-            output += "Baseline permissions: ${permissionBaseline.permissions.size}"
-            if (newPermissions.isNotEmpty()) {
-                output += "New permissions:"
-                newPermissions.forEach { permission ->
-                    output += "- $permission"
-                }
+    ) {
+        output += "Regression baseline: $baseRef"
+        val baselinePermissions = baselineSnapshot.permissionScan.permissions.toSet()
+        val newPermissions = currentSnapshot.permissionScan.permissions.filterNot(baselinePermissions::contains)
+        output += "New permissions since baseline: ${newPermissions.size}"
+        output += "Baseline permissions: ${baselinePermissions.size}"
+        if (newPermissions.isNotEmpty()) {
+            output += "New permissions:"
+            newPermissions.forEach { permission ->
+                output += "- $permission"
             }
-            permissionBaseline.permissions
-        } else {
-            output += "Permission baseline unavailable: ${permissionBaseline.failureReason}"
-            null
         }
+    }
 
     private fun renderFindings(
         findings: List<ReleaseFinding>,
+        baseRef: String?,
         output: MutableList<String>
     ) {
         output += "Finding scope:"
-        output += "- Permission rules: new permissions since baseline"
-        output += "- Manifest component rules: all manifest components"
-        output += "- Gradle rules: all detected Android Gradle configs"
+        if (baseRef == null) {
+            output += "- Permission rules: all manifest permissions"
+            output += "- Manifest component rules: all manifest components"
+            output += "- Gradle rules: all detected Android Gradle configs"
+        } else {
+            output += "- Permission rules: findings absent from baseline"
+            output += "- Manifest component rules: findings absent from baseline"
+            output += "- Gradle rules: findings absent from baseline"
+        }
         output += "Findings: ${findings.size}"
         renderFindingsBySeverity(findings, output)
         renderFindingsByRule(findings, output)
@@ -231,6 +251,26 @@ class ScanOrchestrator {
             if (findingIndex < findings.lastIndex) {
                 output += ""
             }
+        }
+    }
+
+    private fun validateBaselineSnapshot(snapshot: ProjectScanSnapshot, baseRef: String) {
+        if (!snapshot.project.exists || !snapshot.project.isDirectory) {
+            throw BaselineAuditException("Unable to scan project at baseline revision $baseRef")
+        }
+
+        val failedManifestFiles = (
+            snapshot.permissionScan.failedManifestFiles + snapshot.componentScan.failedManifestFiles
+        ).distinct()
+        if (failedManifestFiles.isNotEmpty()) {
+            throw BaselineAuditException(
+                "Unable to scan ${failedManifestFiles.size} manifest file(s) at baseline revision $baseRef"
+            )
+        }
+        if (snapshot.gradleScan.failedGradleFiles.isNotEmpty()) {
+            throw BaselineAuditException(
+                "Unable to scan ${snapshot.gradleScan.failedGradleFiles.size} Gradle file(s) at baseline revision $baseRef"
+            )
         }
     }
 

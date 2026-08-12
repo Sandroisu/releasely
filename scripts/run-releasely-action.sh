@@ -57,6 +57,15 @@ require_workspace_report_path "$json_report_path" "$workspace_path"
 mkdir -p -- "$(dirname -- "$markdown_report_path")"
 mkdir -p -- "$(dirname -- "$json_report_path")"
 
+report_staging_directory=$(mktemp -d)
+staged_markdown_report="$report_staging_directory/report.md"
+staged_json_report="$report_staging_directory/report.json"
+cleanup_report_staging() {
+  rm -f -- "$staged_markdown_report" "$staged_json_report"
+  rmdir -- "$report_staging_directory" 2>/dev/null || true
+}
+trap cleanup_report_staging EXIT
+
 cli_path="$GITHUB_ACTION_PATH/build/install/releasely/bin/releasely"
 if [[ ! -x "$cli_path" ]]; then
   echo "Releasely executable was not found after installDist: $cli_path" >&2
@@ -66,8 +75,8 @@ fi
 cli_arguments=(
   scan
   --path "$project_path"
-  --markdown-report "$markdown_report_path"
-  --json-report "$json_report_path"
+  --markdown-report "$staged_markdown_report"
+  --json-report "$staged_json_report"
 )
 
 if [[ -n "$RELEASELY_BASE_REF" ]]; then
@@ -81,7 +90,18 @@ fi
 releasely_exit_code=0
 "$cli_path" "${cli_arguments[@]}" || releasely_exit_code=$?
 
-write_output markdown-report-path "$markdown_report_path"
-write_output json-report-path "$json_report_path"
+if [[ "$releasely_exit_code" -eq 0 || "$releasely_exit_code" -eq 1 ]]; then
+  if [[ ! -d "$markdown_report_path" && ! -d "$json_report_path" ]] &&
+    [[ -f "$staged_markdown_report" && -f "$staged_json_report" ]] &&
+    mv -f -- "$staged_markdown_report" "$markdown_report_path" &&
+    mv -f -- "$staged_json_report" "$json_report_path"; then
+    write_output markdown-report-path "$markdown_report_path"
+    write_output json-report-path "$json_report_path"
+    printf 'reports-valid=true\n' >> "$GITHUB_OUTPUT"
+  else
+    echo "Releasely did not produce two publishable reports for this run." >&2
+    releasely_exit_code=2
+  fi
+fi
 
 exit "$releasely_exit_code"

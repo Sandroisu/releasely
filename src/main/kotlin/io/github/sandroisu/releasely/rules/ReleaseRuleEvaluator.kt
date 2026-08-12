@@ -22,25 +22,19 @@ class ReleaseRuleEvaluator(
 
     fun evaluate(
         projectPath: Path,
-        currentPermissions: List<String>,
-        baselinePermissions: List<String>?,
+        permissions: List<String>,
         manifestComponents: List<ManifestComponent>,
         gradleAndroidConfigs: List<GradleAndroidConfig>
     ): List<ReleaseFinding> {
-        val permissionFindings = if (baselinePermissions != null) {
-            val newPermissions = currentPermissions.filterNot(baselinePermissions.toSet()::contains)
-            evaluateRules(
-                rules = permissionRules,
-                context = ReleaseRuleContext(
-                    projectPath = projectPath,
-                    permissions = newPermissions,
-                    manifestComponents = emptyList(),
-                    gradleAndroidConfigs = emptyList()
-                )
+        val permissionFindings = evaluateRules(
+            rules = permissionRules,
+            context = ReleaseRuleContext(
+                projectPath = projectPath,
+                permissions = permissions,
+                manifestComponents = emptyList(),
+                gradleAndroidConfigs = emptyList()
             )
-        } else {
-            emptyList()
-        }
+        )
 
         val componentFindings = evaluateRules(
             rules = componentRules,

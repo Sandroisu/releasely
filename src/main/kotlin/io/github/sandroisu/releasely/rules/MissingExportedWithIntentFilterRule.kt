@@ -3,7 +3,9 @@ package io.github.sandroisu.releasely.rules
 import io.github.sandroisu.releasely.scanners.manifrest.ManifestComponent
 import io.github.sandroisu.releasely.scanners.manifrest.ManifestComponentType
 import io.github.sandroisu.releasely.ReleaseFinding
+import io.github.sandroisu.releasely.ReleaseFindingIdentityMetadata
 import io.github.sandroisu.releasely.ReleaseFindingSeverity
+import io.github.sandroisu.releasely.normalizedRelativeTo
 
 class MissingExportedWithIntentFilterRule : ReleaseRule {
 
@@ -12,9 +14,9 @@ class MissingExportedWithIntentFilterRule : ReleaseRule {
             .filter { component ->
                 component.hasIntentFilter && component.exported == null
             }
-            .map(::findingFor)
+            .map { component -> findingFor(component, context) }
 
-    private fun findingFor(component: ManifestComponent): ReleaseFinding =
+    private fun findingFor(component: ManifestComponent, context: ReleaseRuleContext): ReleaseFinding =
         ReleaseFinding(
             ruleId = "manifest.component.missing_exported.${component.type.ruleIdSuffix()}",
             severity = component.type.severity(),
@@ -28,7 +30,11 @@ class MissingExportedWithIntentFilterRule : ReleaseRule {
                 add("Manifest file: ${component.manifestFile}")
             },
             recommendation = "Declare android:exported explicitly. Use android:exported=\"true\" only if the component must be accessible from other apps; otherwise use android:exported=\"false\".",
-            locationPath = component.manifestFile.toString()
+            locationPath = component.manifestFile.toString(),
+            identityMetadata = ReleaseFindingIdentityMetadata(
+                projectRelativeLocation = component.manifestFile.normalizedRelativeTo(context.projectPath),
+                semanticSubject = "manifest-component:${component.type.name}:${component.name.orEmpty()}"
+            )
         )
 
     private fun ManifestComponentType.ruleIdSuffix(): String =

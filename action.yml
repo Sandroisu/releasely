@@ -11,7 +11,7 @@ inputs:
     required: false
     default: .
   base-ref:
-    description: Git reference used as the permission baseline. Omit to use the CLI default.
+    description: Git revision used as the regression baseline. Omit to run a full audit.
     required: false
   fail-on:
     description: Severity threshold that makes the audit fail (INFO, LOW, MEDIUM, or HIGH).
@@ -73,7 +73,7 @@ runs:
         printf 'exit-code=%s\n' "$scan_exit_code" >> "$GITHUB_OUTPUT"
 
     - name: Add report to job summary
-      if: ${{ always() }}
+      if: ${{ always() && steps.scan.outputs.reports-valid == 'true' }}
       shell: bash
       env:
         MARKDOWN_REPORT_PATH: ${{ steps.scan.outputs.markdown-report-path }}
@@ -85,7 +85,7 @@ runs:
         fi
 
     - name: Upload reports
-      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.scan.outputs.markdown-report-path != '' && steps.scan.outputs.json-report-path != '' }}
+      if: ${{ always() && inputs.upload-artifacts == 'true' && steps.scan.outputs.reports-valid == 'true' }}
       uses: actions/upload-artifact@v6
       with:
         name: ${{ inputs.artifact-name }}
